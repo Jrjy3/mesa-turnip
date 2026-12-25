@@ -10899,7 +10899,7 @@ tu8_emit_mesh_dispatch(struct tu_cmd_buffer *cmd, struct tu_cs *cs,
    }
 
    tu_cs_emit_qw(cs, descriptor);
-   tu_cs_emit(cs, descriptor >> 32);
+   tu_cs_emit(cs, 0); /* multiview: off, each view has its own dispatch */
    tu_cs_emit(cs, cmd->state.prim_queries_started);
    tu_cs_emit(cs, 0x100); /* task shaders per chunk */
    tu_cs_emit(cs, chunks.mesh_per_chunk);
