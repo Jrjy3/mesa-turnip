@@ -918,6 +918,32 @@ lower_subgroup_id_filter(const nir_instr *instr, const void *unused)
           intr->intrinsic == nir_intrinsic_load_num_subgroups;
 }
 
+/* The wave size of task and mesh shaders is fixed, and the driver params UBO
+ * is not uploaded for them.
+ */
+static bool
+has_const_wavesize(const struct ir3_shader *shader)
+{
+   return shader->nir->info.stage == MESA_SHADER_MESH ||
+          shader->nir->info.stage == MESA_SHADER_TASK;
+}
+
+static nir_def *
+load_real_subgroup_size(nir_builder *b, const struct ir3_shader *shader)
+{
+   return has_const_wavesize(shader)
+             ? nir_imm_int(b, shader->compiler->info->threadsize_base)
+             : nir_load_subgroup_size(b);
+}
+
+static nir_def *
+load_real_subgroup_id_shift(nir_builder *b, const struct ir3_shader *shader)
+{
+   return has_const_wavesize(shader)
+             ? nir_imm_int(b, util_logbase2(shader->compiler->info->threadsize_base))
+             : nir_load_subgroup_id_shift_ir3(b);
+}
+
 static nir_def *
 lower_subgroup_id(nir_builder *b, nir_instr *instr, void *_shader)
 {
@@ -967,7 +993,7 @@ lower_subgroup_id(nir_builder *b, nir_instr *instr, void *_shader)
                   nir_ishr(b, id_x, x_shift));
       /* Finally calculate the subgroup id */
       return nir_ishr(b, tile_id, nir_isub(b,
-                                           nir_load_subgroup_id_shift_ir3(b),
+                                           load_real_subgroup_id_shift(b, shader),
                                            nir_iadd(b, x_shift, y_shift)));
    }
 
@@ -982,11 +1008,11 @@ lower_subgroup_id(nir_builder *b, nir_instr *instr, void *_shader)
       shader->cs.force_linear_dispatch = true;
       return nir_iand(
          b, nir_load_local_invocation_index(b),
-         nir_iadd_imm(b, nir_load_subgroup_size(b), -1));
+         nir_iadd_imm(b, load_real_subgroup_size(b, shader), -1));
    } else if (intr->intrinsic == nir_intrinsic_load_subgroup_id) {
       shader->cs.force_linear_dispatch = true;
       return nir_ishr(b, nir_load_local_invocation_index(b),
-                      nir_load_subgroup_id_shift_ir3(b));
+                      load_real_subgroup_id_shift(b, shader));
    } else {
       assert(intr->intrinsic == nir_intrinsic_load_num_subgroups);
       /* If the workgroup size is constant,
@@ -1001,7 +1027,7 @@ lower_subgroup_id(nir_builder *b, nir_instr *instr, void *_shader)
       nir_def *one = nir_imm_int(b, 1);
       return nir_iadd(b, one,
                       nir_ishr(b, nir_isub(b, size, one),
-                               nir_load_subgroup_id_shift_ir3(b)));
+                               load_real_subgroup_id_shift(b, shader)));
    }
 }
 
