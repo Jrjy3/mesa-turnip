@@ -311,6 +311,7 @@ struct mesh_scan {
    uint8_t prim_comps[64];
    uint16_t key[64];
    bool writes_layer, writes_viewport, writes_cull, writes_primid;
+   bool reads_outputs;
 };
 
 static void
@@ -328,6 +329,9 @@ scan_mesh_outputs(nir_shader *nir, struct mesh_scan *scan)
             nir_intrinsic_instr *intr = nir_instr_as_intrinsic(instr);
             if (!is_mesh_output(intr))
                continue;
+
+            if (!is_store(intr))
+               scan->reads_outputs = true;
 
             nir_io_semantics sem = nir_intrinsic_io_semantics(intr);
             unsigned loc = sem.location;
@@ -577,7 +581,12 @@ compute_mesh_layout(nir_shader *nir, struct tu_mesh_layout *l, bool no_fs,
                           (l->writes_shading_rate ? 4 * mp : 0), 8);
    l->shared_size = align(l->counts_base + 8, 64);
 
-   nir->info.shared_size = MAX2(nir->info.shared_size, l->shared_size);
+   /* The copy in shared memory is only for shaders that read their outputs.
+    * Together with the shared variables it can need more than there is.
+    */
+   l->shared_copy = scan.reads_outputs;
+   if (l->shared_copy)
+      nir->info.shared_size = MAX2(nir->info.shared_size, l->shared_size);
 }
 
 struct mesh_lower_state {
@@ -715,11 +724,12 @@ lower_primitive_indices(nir_builder *b, const struct mesh_lower_state *state,
                            .write_mask = BITFIELD_MASK(rec->num_components),
                            .access = volatile_rec ? ACCESS_VOLATILE : (gl_access_qualifier)0,
                            .align_mul = 2);
-   nir_store_shared(b, rec,
-                    nir_iadd_imm(b, nir_imul_imm(b, prim, l->idx_stride),
-                                 l->idx_shared_base),
-                    .write_mask = BITFIELD_MASK(rec->num_components),
-                    .align_mul = 2);
+   if (l->shared_copy)
+      nir_store_shared(b, rec,
+                       nir_iadd_imm(b, nir_imul_imm(b, prim, l->idx_stride),
+                                    l->idx_shared_base),
+                       .write_mask = BITFIELD_MASK(rec->num_components),
+                       .align_mul = 2);
    nir_instr_remove(&intr->instr);
 }
 
@@ -750,8 +760,9 @@ lower_prim_builtin(nir_builder *b, const struct tu_mesh_layout *l,
    }
 
    nir_def *v = intr->src[0].ssa;
-   nir_store_shared(b, v, addr, .write_mask = nir_intrinsic_write_mask(intr),
-                    .align_mul = 4);
+   if (l->shared_copy)
+      nir_store_shared(b, v, addr, .write_mask = nir_intrinsic_write_mask(intr),
+                       .align_mul = 4);
 
    nir_def *x = nir_channel(b, v, 0);
    nir_def *meta = load_metadata(b, l, prim);
@@ -789,8 +800,9 @@ lower_cull_primitive(nir_builder *b, const struct tu_mesh_layout *l,
    if (v->bit_size == 1)
       v = nir_b2i32(b, v);
 
-   nir_store_shared(b, v, addr, .write_mask = 0x1, .access = ACCESS_VOLATILE,
-                    .align_mul = 4);
+   if (l->shared_copy)
+      nir_store_shared(b, v, addr, .write_mask = 0x1, .access = ACCESS_VOLATILE,
+                       .align_mul = 4);
 
    nir_push_if(b, nir_ine_imm(b, v, 0));
    {
@@ -833,7 +845,8 @@ lower_generic_output(nir_builder *b, const struct tu_mesh_layout *l,
 
    nir_def *v = intr->src[0].ssa;
    unsigned wrmask = nir_intrinsic_write_mask(intr);
-   nir_store_shared(b, v, shared_addr, .write_mask = wrmask, .align_mul = 4);
+   if (l->shared_copy)
+      nir_store_shared(b, v, shared_addr, .write_mask = wrmask, .align_mul = 4);
 
    nir_def *global_off =
       nir_iadd_imm(b, nir_iadd(b, elem, aqe_workgroup_offset(b, stride * count)),

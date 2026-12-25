@@ -82,6 +82,7 @@ struct tu_mesh_layout {
    uint32_t shading_rate_base; /* u32 per primitive */
    uint32_t counts_base;       /* {vertex count, primitive count} */
    uint32_t shared_size;
+   bool shared_copy;           /* outputs are mirrored in shared memory */
    uint32_t max_vertices;
    uint32_t max_primitives;
    uint32_t vertex_count;      /* SetMeshOutputs with constant arguments */
