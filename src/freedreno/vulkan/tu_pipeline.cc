@@ -2064,7 +2064,6 @@ tu8_emit_mesh_vpc(struct tu_cs *cs, const struct tu_mesh_layout *l,
    crb.add(A6XX_VFD_CNTL_6(.unknown = 0xfc00));
    crb.add(SP_LB_PARAM_LIMIT(A8XX, .dword = 0xf));
    crb.add(RB_LB_PARAM_LIMIT(A8XX, .dword = 0xf));
-   crb.add(A6XX_SP_PS_PVT_MEM_SIZE(.dword = 0x80000000));
    crb.add(SP_PS_HYSTERESIS(A8XX, .dword = 0x2100 |
       COND(fs->per_vertex_inputs, A8XX_SP_PS_HYSTERESIS_PER_VERTEX)));
 
